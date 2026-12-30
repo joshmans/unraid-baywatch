@@ -3,7 +3,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "unraid-baywatch">
 <!ENTITY author     "Joshua Mans">
-<!ENTITY version    "2026.12.28">
+<!ENTITY version    "2026.12.30">
 <!-- Unraid's page router (webGui/template.php) looks pages up by their .page
      filename via basename($path), not by Menu= - confirmed by reading it on
      a real box, and matches how hbaviewer (launch="Tools/HBAviewer_Monitor")
@@ -13,7 +13,7 @@
 <!ENTITY launch     "Tools/BayWatch">
 <!ENTITY pluginURL  "https://raw.githubusercontent.com/joshmans/&name;/main/plugin/&name;.plg">
 <!ENTITY packageURL "https://github.com/joshmans/&name;/releases/download/v&version;/&name;-&version;.txz">
-<!ENTITY sha256     "22a4ffc1c522b509d37e65c022aecd56fc352c8a188fbd8bba449257376a308e">
+<!ENTITY sha256     "324851d5e8186516071cf5563ab8711d1407d844062fa3fcc09bbd5051ea652a">
 <!ENTITY pluginLOC  "/boot/config/plugins/&name;">
 <!ENTITY emhttpLOC  "/usr/local/emhttp/plugins/&name;">
 <!ENTITY rcdLOC     "/usr/local/etc/rc.d">
@@ -48,6 +48,10 @@
 -->
 
 <CHANGES>
+###2026.12.30
+ - Merge pull request #27 from joshmans/nginx-heal
+ - The page and Dashboard tile reconnect within 30 seconds whenever Unraid rebuilds its web server settings, not just the first time
+
 ###2026.12.28
  - Merge pull request #26 from joshmans/fix/plugins-page-name
  - The Plugins page shows the plugin's name instead of its ID
