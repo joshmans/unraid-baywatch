@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { execFile } from "node:child_process";
 
@@ -13,13 +13,15 @@ import { execFile } from "node:child_process";
 // real installed plugin (u-manager-companion) already does: treat our own
 // long-running daemon as the thing responsible for the include line existing,
 // the same way it's responsible for the API being up. On startup we ensure
-// it's there and reload; then we watch locations.conf itself and re-heal
-// within a fraction of a second any time it changes without our line in it,
-// regardless of who or what triggered that regeneration.
+// it's there and reload; then we check locations.conf every 30 seconds and
+// put the line back if it has gone, regardless of who or what triggered that
+// regeneration. It is a timed check rather than fs.watch() on purpose: a
+// watch follows the file it was opened on, so once rc.nginx replaced that
+// file it healed once and then never heard of a later regeneration.
 
 const PLUGIN_NAME = "unraid-baywatch";
 const DAEMON_PORT = Number(process.env.PORT ?? 3838);
-const HEAL_DEBOUNCE_MS = 300;
+const HEAL_INTERVAL_MS = Number(process.env.BAYWATCH_NGINX_HEAL_MS ?? 30_000);
 
 const LOCATIONS_CONF_PATH = process.env.BAYWATCH_LOCATIONS_CONF ?? "/etc/nginx/conf.d/locations.conf";
 const INCLUDE_PATH =
@@ -76,11 +78,11 @@ function run(bin: string, args: string[]): Promise<{ ok: boolean; stderr: string
 }
 
 /** Never reload on a config nginx itself would reject - a bad reload can take the whole webGUI down, not just this plugin. */
-async function validatedReload(): Promise<void> {
+async function validatedReload(): Promise<boolean> {
   const check = await run(NGINX_BIN, ["-t"]);
   if (!check.ok) {
     console.error(`[nginx] config check failed, not reloading:\n${check.stderr}`);
-    return;
+    return false;
   }
   // Raw nginx binary signal, not `/etc/rc.d/rc.nginx reload` - the latter is
   // exactly what regenerates locations.conf and wipes our line in the first
@@ -91,13 +93,19 @@ async function validatedReload(): Promise<void> {
   } else {
     console.log("[nginx] reloaded");
   }
+  return reload.ok;
 }
+
+// A reload that was refused (say, halfway through a regeneration) has to be
+// tried again: by then our line is already in the file, so its presence alone
+// no longer says whether nginx has picked it up.
+let reloadPending = false;
 
 async function ensureIncludeAndReload(): Promise<void> {
   const wroteIncludeFile = ensureIncludeFileWritten();
   const appendedLine = ensureIncludeAppended();
-  if (wroteIncludeFile || appendedLine) {
-    await validatedReload();
+  if (wroteIncludeFile || appendedLine || reloadPending) {
+    reloadPending = !(await validatedReload());
   }
 }
 
@@ -106,8 +114,8 @@ export interface NginxSelfHeal {
 }
 
 /**
- * Ensures our nginx include is registered, then watches locations.conf and
- * re-registers it any time something else's regeneration wipes it out.
+ * Ensures our nginx include is registered, then keeps checking and
+ * re-registers it after something else's regeneration wipes it out.
  * A no-op on hosts with no real nginx to manage (local dev).
  */
 export function startNginxSelfHeal(): NginxSelfHeal {
@@ -115,32 +123,30 @@ export function startNginxSelfHeal(): NginxSelfHeal {
     return { close: () => {} };
   }
 
-  void ensureIncludeAndReload();
-
-  let debounceTimer: NodeJS.Timeout | undefined;
-  const onLocationsConfChanged = () => {
-    if (debounceTimer) clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(() => {
-      debounceTimer = undefined;
-      if (!includeLineIsPresent()) {
-        console.log("[nginx] our include line disappeared (locations.conf was regenerated) - healing");
-        void ensureIncludeAndReload();
-      }
-    }, HEAL_DEBOUNCE_MS);
-    debounceTimer.unref?.();
+  let busy = false;
+  const heal = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      await ensureIncludeAndReload();
+    } catch (err) {
+      console.error(`[nginx] couldn't restore our include, will try again: ${err}`);
+    } finally {
+      busy = false;
+    }
   };
 
-  let watcher: ReturnType<typeof watch> | undefined;
-  try {
-    watcher = watch(LOCATIONS_CONF_PATH, { persistent: false }, onLocationsConfChanged);
-  } catch (err) {
-    console.error(`[nginx] couldn't watch ${LOCATIONS_CONF_PATH}, self-heal disabled: ${err}`);
-  }
+  void heal();
 
-  return {
-    close: () => {
-      if (debounceTimer) clearTimeout(debounceTimer);
-      watcher?.close();
-    },
-  };
+  const timer = setInterval(() => {
+    if (!includeLineIsPresent()) {
+      console.log("[nginx] our include line disappeared (locations.conf was regenerated) - healing");
+    } else if (!reloadPending) {
+      return;
+    }
+    void heal();
+  }, HEAL_INTERVAL_MS);
+  timer.unref?.();
+
+  return { close: () => clearInterval(timer) };
 }
