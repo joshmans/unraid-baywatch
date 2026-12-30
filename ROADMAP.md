@@ -97,7 +97,10 @@ data*.
     edge case), it re-appends and reloads again. `nginx -s reload` (the raw binary signal,
     bypassing Unraid's regenerating wrapper) is used for every reload here, same as
     `u-manager-companion`'s cleanup script does - `rc.nginx reload` would just re-trigger the
-    exact regeneration this is healing from. Verified twice: first against scratch files
+    exact regeneration this is healing from.
+    **Revised 2026-12:** step (2) is now a check every 30 seconds, not `fs.watch`. The watch
+    followed the file it was opened on, so after `rc.nginx` replaced that file it healed once and
+    then missed later regenerations, leaving the page and Dashboard tile unable to reach the daemon. Verified twice: first against scratch files
     standing in for the real paths (`BAYWATCH_LOCATIONS_CONF`/`_NGINX_INCLUDE`/
     `_NGINX_BIN` env overrides) and a fake `nginx` binary logging its invocations - cold start
     appended the line and reloaded once, overwriting the fake `locations.conf` to simulate a
